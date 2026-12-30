@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Hand Synth AR — Senar Neon Real-Time</title>
+  <!-- MediaPipe Hands dari CDN jsDelivr -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #05070c;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #fff;
+    }
+
+    #canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100dvh;
+      display: block;
+      background: #05070c;
+    }
+
+    #video {
+      display: none;
+    }
+
+    /* Overlay tombol mulai */
+    #startOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 24px;
+      text-align: center;
+      background: radial-gradient(circle at center, rgba(16, 32, 62, 0.92), rgba(5, 7, 12, 0.98));
+    }
+
+    #startOverlay h1 {
+      font-size: 1.55rem;
+      letter-spacing: 0.5px;
+      text-shadow: 0 0 18px rgba(100, 200, 255, 0.8);
+    }
+
+    #startOverlay p {
+      max-width: 340px;
+      font-size: 0.9rem;
+      line-height: 1.45;
+      color: #c7d6ec;
+    }
+
+    #startBtn {
+      margin-top: 6px;
+      padding: 13px 28px;
+      border: 1px solid rgba(130, 215, 255, 0.85);
+      border-radius: 999px;
+      background: linear-gradient(135deg, #0d6efd, #00b4d8);
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      box-shadow: 0 0 24px rgba(0, 180, 216, 0.55);
+      cursor: pointer;
+    }
+
+    #startBtn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    #statusText {
+      font-size: 0.82rem;
+      color: #7ee8ff;
+      min-height: 1.2em;
+    }
+
+    /* Bar kontrol minimalis */
+    #controls {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      right: max(10px, env(safe-area-inset-right));
+      z-index: 20;
+      display: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    #controls.visible {
+      display: flex;
+    }
+
+    .ctrl-btn, .ctrl-select {
+      pointer-events: auto;
+      background: rgba(8, 12, 20, 0.68);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      color: #e9f2ff;
+      border: 1px solid rgba(130, 205, 255, 0.35);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .ctrl-btn.active {
+      border-color: #7ce8ff;
+      background: rgba(0, 145, 210, 0.35);
+    }
+
+    /* Tombol kecil untuk memunculkan UI saat disembunyikan */
+    #showUiBtn {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      z-index: 25;
+      display: none;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(0, 0, 0, 0.35);
+      color: rgba(255, 255, 255, 0.65);
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+
+    /* Petunjuk singkat sebelum kedua tangan terdeteksi */
+    #hintBadge {
+      position: fixed;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      left: max(12px, env(safe-area-inset-left));
+      z-index: 15;
+      display: none;
+      background: rgba(0, 0, 0, 0.6);
+      border: 1px solid rgba(130, 205, 255, 0.35);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 0.76rem;
+      color: #d8eeff;
+      max-width: 58vw;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="canvas"></canvas>
+
+  <!-- Panel Kontrol Atas -->
+  <div id="controls">
+    <select id="scaleSelect" class="ctrl-select" aria-label="Skala nada">
+      <option value="pentatonic" selected>Skala: Pentatonik</option>
+      <option value="major">Skala: A Mayor</option>
+      <option value="chromatic">Skala: Kromatik</option>
+    </select>
+    <button id="modeBtn" class="ctrl-btn active">Senar: Otomatis</button>
+    <button id="qualityBtn" class="ctrl-btn">Kualitas: Ringan</button>
+    <button id="audioBtn" class="ctrl-btn active">Audio: ON</button>
+    <button id="debugBtn" class="ctrl-btn active">Debug: ON</button>
+    <button id="camBtn" class="ctrl-btn">Kamera: Depan</button>
+    <button id="hideUiBtn" class="ctrl-btn">Sembunyikan UI</button>
+  </div>
+
+  <button id="showUiBtn">UI</button>
+  <div id="hintBadge">Angkat kedua tangan di depan kamera untuk memunculkan senar neon</div>
+
+  <!-- Layar Awal -->
+  <div id="startOverlay">
+    <h1>Hand Synth AR</h1>
+    <p>
+      Putar HP ke posisi <strong>mendatar (landscape)</strong> agar ruang gerak kedua tangan lebih lega.
+      Pastikan halaman dibuka lewat tautan <strong>HTTPS</strong>.
+    </p>
+    <button id="startBtn">Mulai Kamera &amp; Audio</button>
+    <div id="statusText"></div>
+  </div>
+
+  <script>
+    (() => {
+      const video = document.getElementById('video');
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+
+      const startOverlay = document.getElementById('startOverlay');
+      const startBtn = document.getElementById('startBtn');
+      const statusText = document.getElementById('statusText');
+      const controls = document.getElementById('controls');
+      const showUiBtn = document.getElementById('showUiBtn');
+      const hintBadge = document.getElementById('hintBadge');
+
+      const scaleSelect = document.getElementById('scaleSelect');
+      const modeBtn = document.getElementById('modeBtn');
+      const qualityBtn = document.getElementById('qualityBtn');
+      const audioBtn = document.getElementById('audioBtn');
+      const debugBtn = document.getElementById('debugBtn');
+      const camBtn = document.getElementById('camBtn');
+      const hideUiBtn = document.getElementById('hideUiBtn');
+
+      // Konfigurasi aplikasi
+      let isRunning = false;
+      let facingMode = 'user'; // 'user' = kamera depan, 'environment' = belakang
+      let currentStream = null;
+      let handsDetector = null;
+      let isSendingFrame = false;
+
+      let alwaysFiveStrings = false; // false = mengikuti jari yang dibuka
+      let highQuality = false;       // false = modelComplexity 0 (ringan di HP)
+      let audioEnabled = true;
+      let showDebug = true;
+      let uiHidden = false;
+      let currentScaleKey = 'pentatonic';
+
+      // Data hasil tracking & penghalusan posisi
+      let rawHands = [];
+      let smoothedHands = [[], []];
+      let handOpenStates = [
+        [false, false, false, false, false],
+        [false, false, false, false, false]
+      ];
+      let lastHandsDetectedAt = 0;
+
+      // Indeks 5 ujung jari MediaPipe
+      const FINGER_TIPS = [4, 8, 12, 16, 20];
+      const FINGER_LABELS = ['T', 'I', 'M', 'R', 'P']; // Thumb, Index, Middle, Ring, Pinky
+      const HAND_CONNECTIONS = [
+        [0, 1], [1, 2], [2, 3], [3, 4],
+        [0, 5], [5, 6], [6, 7], [7, 8],
+        [5, 9], [9, 10], [10, 11], [11, 12],
+        [9, 13], [13, 14], [14, 15], [15, 16],
+        [13, 17], [17, 18], [18, 19], [19, 20],
+        [0, 17]
+      ];
+
+      // Skala nada (relatif terhadap nada dasar MIDI)
+      const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
+      const SCALES = {
+        pentatonic: { name: 'A Min Pent', baseMidi: 45, intervals: [0, 3, 5, 7, 10] },
+        major:      { name: 'A Major',    baseMidi: 45, intervals: [0, 2, 4, 5, 7, 9, 11] },
+        chromatic:  { name: 'Chromatic',  baseMidi: 48, intervals: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }
+      };
+
+      // State untuk 5 senar neon
+      const strings = Array.from({ length: 5 }, (_, i) => ({
+        index: i,
+        active: false,
+        amp: 0,
+        phase: 0,
+        freq: 220,
+        midi: 57,
+        noteLabel: 'A-3',
+        lengthPx: 0,
+        lastPluckMs: 0,
+        prevMidY: null,
+        pL: null,
+        pR: null
+      }));
+
+      // Perhitungan FPS
+      let frameCount = 0;
+      let lastFpsTime = performance.now();
+      let fpsDisplay = 0;
+      let lastLoopTime = performance.now();
+
+      // ==============================
+      // WEB AUDIO API (SYNTH / HARPA)
+      // ==============================
+      let audioCtx = null;
+      let masterGain = null;
+      let delaySend = null;
+
+      function initAudio() {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+
+        if (!audioCtx) {
+          audioCtx = new AudioContextClass();
+
+          const compressor = audioCtx.createDynamicsCompressor();
+          compressor.threshold.value = -14;
+          compressor.knee.value = 18;
+          compressor.ratio.value = 6;
+          compressor.attack.value = 0.005;
+          compressor.release.value = 0.12;
+
+          masterGain = audioCtx.createGain();
+          masterGain.gain.value = 0.42;
+
+          // Efek echo/shimmer tipis ala harpa elektrik
+          const delayNode = audioCtx.createDelay(1.0);
+          delayNode.delayTime.value = 0.21;
+
+          const delayFilter = audioCtx.createBiquadFilter();
+          delayFilter.type = 'lowpass';
+          delayFilter.frequency.value = 2600;
+
+          const feedbackGain = audioCtx.createGain();
+          feedbackGain.gain.value = 0.26;
+
+          delaySend = audioCtx.createGain();
+          delaySend.gain.value = 0.22;
+
+          masterGain.connect(compressor);
+          delaySend.connect(delayNode);
+          delayNode.connect(delayFilter);
+          delayFilter.connect(feedbackGain);
+          feedbackGain.connect(delayNode);
+          delayFilter.connect(compressor);
+
+          compressor.connect(audioCtx.destination);
+        }
+
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+
+        // Pemicu hening singkat agar audio langsung aktif di Safari iOS
+        const silentBuf = audioCtx.createBuffer(1, 1, 22050);
+        const silentSrc = audioCtx.createBufferSource();
+        silentSrc.buffer = silentBuf;
+        silentSrc.connect(audioCtx.destination);
+        silentSrc.start(0);
+      }
+
+      function midiToFreq(midi) {
+        return 440 * Math.pow(2, (midi - 69) / 12);
+      }
+
+      function midiToNoteLabel(midi) {
+        const name = NOTE_NAMES[((midi % 12) + 12) % 12];
+        const octave = Math.floor(midi / 12) - 1;
+        return name + octave;
+      }
+
+      function getQuantizedMidi(normDist, fingerIndex) {
+        const scale = SCALES[currentScaleKey];
+        // Jarak dekat -> nada tinggi, jarak lebar -> nada rendah (seperti senar asli)
+        const clamped = Math.max(0.10, Math.min(0.82, normDist));
+        const t = (0.82 - clamped) / (0.82 - 0.10); // 0 (lebar) .. 1 (dekat)
+
+        const totalSteps = scale.intervals.length * 2;
+        const fingerOffsets = [0, 2, 4, 6, 8]; // Membentuk harmoni akor saat 5 jari dibuka
+        const step = Math.round(t * (totalSteps - 2)) + fingerOffsets[fingerIndex];
+
+        const octaveAdd = Math.floor(step / scale.intervals.length);
+        const idx = ((step % scale.intervals.length) + scale.intervals.length) % scale.intervals.length;
+        return scale.baseMidi + octaveAdd * 12 + scale.intervals[idx];
+      }
+
+      function pluckNote(freq, velocity = 0.8, panValue = 0) {
+        if (!audioEnabled || !audioCtx || audioCtx.state !== 'running') return;
+
+        const now = audioCtx.currentTime;
+        const v = Math.max(0.18, Math.min(1.0, velocity));
+
+        const oscBody = audioCtx.createOscillator();
+        const oscEdge = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        const env = audioCtx.createGain();
+
+        oscBody.type = 'triangle';
+        oscEdge.type = 'sawtooth';
+        oscBody.frequency.setValueAtTime(freq, now);
+        oscEdge.frequency.setValueAtTime(freq * 1.003, now);
+
+        // Sentuhan pitch-drop kecil saat petikan awal agar terdengar organik
+        oscEdge.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
+
+        filter.type = 'lowpass';
+        filter.Q.value = 3.2;
+        filter.frequency.setValueAtTime(Math.min(7200, freq * 8), now);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 2.1), now + 0.42);
+
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.32 * v, now + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.92);
+
+        const edgeGain = audioCtx.createGain();
+        edgeGain.gain.value = 0.24;
+
+        oscBody.connect(filter);
+        oscEdge.connect(edgeGain);
+        edgeGain.connect(filter);
+        filter.connect(env);
+
+        if (audioCtx.createStereoPanner) {
+          const panner = audioCtx.createStereoPanner();
+          panner.pan.value = Math.max(-0.8, Math.min(0.8, panValue));
+          env.connect(panner);
+          panner.connect(masterGain);
+          panner.connect(delaySend);
+        } else {
+          env.connect(masterGain);
+          env.connect(delaySend);
+        }
+
+        oscBody.start(now);
+        oscEdge.start(now);
+        oscBody.stop(now + 0.95);
+        oscEdge.stop(now + 0.95);
+      }
+
+      // ==============================
+      // GEOMETRI & DETEKSI JARI
+      // ==============================
+      function dist(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      }
+
+      function computeCoverLayout(vw, vh, cw, ch) {
+        const videoRatio = vw / vh;
+        const canvasRatio = cw / ch;
+        let drawW, drawH, offsetX, offsetY;
+
+        if (canvasRatio > videoRatio) {
+          drawW = cw;
+          drawH = cw / videoRatio;
+          offsetX = 0;
+          offsetY = (ch - drawH) / 2;
+        } else {
+          drawH = ch;
+          drawW = ch * videoRatio;
+          offsetX = (cw - drawW) / 2;
+          offsetY = 0;
+        }
+        return { drawW, drawH, offsetX, offsetY };
+      }
+
+      function mapLandmarks(landmarks, layout, mirror) {
+        return landmarks.map((lm) => ({
+          x: layout.offsetX + (mirror ? 1 - lm.x : lm.x) * layout.drawW,
+          y: layout.offsetY + lm.y * layout.drawH
+        }));
+      }
+
+      function smoothHand(handIndex, points) {
+        const prev = smoothedHands[handIndex];
+        if (!prev || prev.length !== points.length) {
+          smoothedHands[handIndex] = points.map((p) => ({ x: p.x, y: p.y }));
+          return smoothedHands[handIndex];
+        }
+        const alpha = 0.56;
+        for (let i = 0; i < points.length; i++) {
+          prev[i].x += (points[i].x - prev[i].x) * alpha;
+          prev[i].y += (points[i].y - prev[i].y) * alpha;
+        }
+        return prev;
+      }
+
+      function detectOpenFingers(pts, prevOpen) {
+        const wrist = pts[0];
+        const palmSize = dist(wrist, pts[9]) || 1;
+        const res = [false, false, false, false, false];
+
+        // Ibu jari (Thumb) memakai jarak ke pangkal kelingking & pangkal telunjuk
+        const thumbTipToPinky = dist(pts[4], pts[17]);
+        const thumbIpToPinky = dist(pts[3], pts[17]);
+        const thumbToIndexMcp = dist(pts[4], pts[5]);
+        res[0] = prevOpen[0]
+          ? (thumbTipToPinky > thumbIpToPinky * 1.03 && thumbToIndexMcp > palmSize * 0.25)
+          : (thumbTipToPinky > thumbIpToPinky * 1.09 && thumbToIndexMcp > palmSize * 0.34);
+
+        // Telunjuk, tengah, manis, kelingking memakai rasio jarak ke pergelangan tangan
+        const fingerJoints = [
+          [5, 6, 8],
+          [9, 10, 12],
+          [13, 14, 16],
+          [17, 18, 20]
+        ];
+        for (let i = 0; i < 4; i++) {
+          const [mcp, pip, tip] = fingerJoints[i];
+          const dTip = dist(pts[tip], wrist);
+          const dPip = dist(pts[pip], wrist);
+          const dMcp = dist(pts[mcp], wrist);
+          res[i + 1] = prevOpen[i + 1]
+            ? (dTip > dPip * 1.04)
+            : (dTip > dPip * 1.14 && dTip > dMcp * 1.32);
+        }
+        return res;
+      }
+
+      // ==============================
+      // RENDER VISUAL
+      // ==============================
+      function drawHandSkeleton(pts, openFlags) {
+        // Garis kerangka merah
+        ctx.save();
+        ctx.strokeStyle = '#ff2e22';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (const [a, b] of HAND_CONNECTIONS) {
+          ctx.moveTo(pts[a].x, pts[a].y);
+          ctx.lineTo(pts[b].x, pts[b].y);
+        }
+        ctx.stroke();
+
+        // Titik sendi hijau-kuning (21 titik)
+        for (let i = 0; i < pts.length; i++) {
+          const tipIdx = FINGER_TIPS.indexOf(i);
+          const isTip = tipIdx !== -1;
+          const isTipOpen = isTip && openFlags[tipIdx];
+
+          ctx.beginPath();
+          ctx.arc(pts[i].x, pts[i].y, isTip ? (isTipOpen ? 5.2 : 4.2) : 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = isTipOpen ? '#fff870' : '#a8ff24';
+          ctx.fill();
+
+          if (isTipOpen) {
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawNeonString(s) {
+        if (!s.pL || !s.pR) return;
+        const { pL, pR, amp, phase, noteLabel } = s;
+
+        const dx = pR.x - pL.x;
+        const dy = pR.y - pL.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len; // Vektor tegak lurus untuk getaran senar
+        const ny = dx / len;
+
+        const segments = 24;
+        const buildPath = () => {
+          ctx.beginPath();
+          for (let i = 0; i <= segments; i++) {
+            const t = i / segments;
+            const wave = Math.sin(Math.PI * t) * Math.sin(phase + t * 2.2) * amp;
+            const x = pL.x + dx * t + nx * wave;
+            const y = pL.y + dy * t + ny * wave;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+        };
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Lapis 1: Cahaya luar biru neon
+        buildPath();
+        ctx.strokeStyle = `rgba(60, 175, 255, ${0.34 + Math.min(0.45, amp * 0.025)})`;
+        ctx.lineWidth = 11 + Math.min(6, amp * 0.3);
+        ctx.shadowColor = '#3bb8ff';
+        ctx.shadowBlur = 18;
+        ctx.stroke();
+
+        // Lapis 2: Cahaya tengah putih-biru
+        buildPath();
+        ctx.strokeStyle = 'rgba(165, 230, 255, 0.85)';
+        ctx.lineWidth = 4.6;
+        ctx.shadowBlur = 8;
+        ctx.stroke();
+
+        // Lapis 3: Inti putih terang
+        buildPath();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.0;
+        ctx.shadowBlur = 0;
+        ctx.stroke();
+
+        // Titik jangkar bercahaya di kedua ujung jari
+        for (const p of [pL, pR]) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.shadowColor = '#5fd0ff';
+          ctx.shadowBlur = 14;
+          ctx.fill();
+        }
+
+        // Label nada di tengah senar (seperti "A-4")
+        const mx = (pL.x + pR.x) / 2;
+        const my = (pL.y + pR.y) / 2 - 11;
+        ctx.shadowBlur = 0;
+        ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.strokeText(noteLabel, mx, my);
+        ctx.fillStyle = '#eaf8ff';
+        ctx.fillText(noteLabel, mx, my);
+
+        ctx.restore();
+      }
+
+      function drawDebugPanel(cw, ch, handCount) {
+        if (!showDebug) return;
+
+        const activeStrings = strings.filter((s) => s.active);
+        const lOpenText = handCount >= 1
+          ? FINGER_LABELS.map((lbl, i) => (handOpenStates[0][i] ? lbl : '.')).join(' ')
+          : '- - - - -';
+        const rOpenText = handCount >= 2
+          ? FINGER_LABELS.map((lbl, i) => (handOpenStates[1][i] ? lbl : '.')).join(' ')
+          : '- - - - -';
+
+        const lines = [
+          '=== HAND HARP DEBUG ===',
+          `hands   : ${handCount} / 2  |  fps: ${fpsDisplay}`,
+          `model   : ${highQuality ? 'FULL (c=1)' : 'LITE (c=0)'}`,
+          `scale   : ${SCALES[currentScaleKey].name}`,
+          `audio   : ${audioEnabled ? 'ON (synth)' : 'MUTED'}`,
+          `L open  : [${lOpenText}]`,
+          `R open  : [${rOpenText}]`,
+          `strings : ${activeStrings.length} / 5 active`
+        ];
+
+        for (const s of activeStrings.slice(0, 5)) {
+          lines.push(` • #${s.index} ${s.noteLabel.padEnd(3, ' ')}  len=${Math.round(s.lengthPx)}px`);
+        }
+
+        const fontSize = Math.max(10, Math.min(12, Math.floor(cw * 0.025)));
+        const lineHeight = fontSize + 4;
+        const padX = 10;
+        const padY = 8;
+
+        ctx.save();
+        ctx.font = `${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+        let maxW = 0;
+        for (const ln of lines) {
+          maxW = Math.max(maxW, ctx.measureText(ln).width);
+        }
+
+        const boxW = Math.min(cw - 16, maxW + padX * 2);
+        const boxH = lines.length * lineHeight + padY * 2;
+        const x = cw - boxW - 10;
+        const y = ch - boxH - 12;
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.fillRect(x, y, boxW, boxH);
+        ctx.strokeStyle = 'rgba(130, 220, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, y, boxW, boxH);
+
+        ctx.textAlign = 'left';
+        lines.forEach((ln, idx) => {
+          if (idx === 0) ctx.fillStyle = '#7ee8ff';
+          else if (ln.startsWith(' •')) ctx.fillStyle = '#d4ff7a';
+          else ctx.fillStyle = '#f1f5f9';
+          ctx.fillText(ln, x + padX, y + padY + (idx + 0.85) * lineHeight);
+        });
+        ctx.restore();
+      }
+
+      // ==============================
+      // LOOP UTAMA
+      // ==============================
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function renderLoop(now) {
+        if (!isRunning) return;
+        requestAnimationFrame(renderLoop);
+
+        const dt = Math.min(0.05, (now - lastLoopTime) / 1000);
+        lastLoopTime = now;
+
+        frameCount++;
+        if (now - lastFpsTime >= 600) {
+          fpsDisplay = Math.round((frameCount * 1000) / (now - lastFpsTime));
+          frameCount = 0;
+          lastFpsTime = now;
+        }
+
+        const cw = window.innerWidth;
+        const ch = window.innerHeight;
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 480;
+        const mirror = facingMode === 'user';
+        const layout = computeCoverLayout(vw, vh, cw, ch);
+
+        // Kirim frame ke MediaPipe secara berurutan agar tidak menumpuk di HP
+        if (handsDetector && video.readyState >= 2 && !isSendingFrame) {
+          isSendingFrame = true;
+          handsDetector.send({ image: video })
+            .catch(() => {})
+            .finally(() => { isSendingFrame = false; });
+        }
+
+        // Gambar latar video kamera
+        ctx.save();
+        if (mirror) {
+          ctx.translate(cw, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(video, layout.offsetX, layout.offsetY, layout.drawW, layout.drawH);
+        ctx.restore();
+
+        // Lapisan redup halus agar senar neon lebih kontras
+        ctx.fillStyle = 'rgba(2, 8, 18, 0.16)';
+        ctx.fillRect(0, 0, cw, ch);
+
+        // Proses koordinat tangan
+        const mappedList = rawHands.slice(0, 2).map((lm) => mapLandmarks(lm, layout, mirror));
+
+        // Urutkan tangan konsisten: indeks 0 = kiri layar, indeks 1 = kanan layar
+        mappedList.sort((a, b) => a[0].x - b[0].x);
+
+        const handCount = mappedList.length;
+        if (handCount === 2) {
+          lastHandsDetectedAt = now;
+        }
+
+        hintBadge.style.display = (!uiHidden && handCount < 2 && now - lastHandsDetectedAt > 1200)
+          ? 'block'
+          : 'none';
+
+        const activePts = [];
+        for (let h = 0; h < handCount; h++) {
+          const pts = smoothHand(h, mappedList[h]);
+          handOpenStates[h] = detectOpenFingers(pts, handOpenStates[h]);
+          activePts.push(pts);
+        }
+
+        // Update 5 senar neon & pemicu suara
+        const refSize = Math.min(cw, ch) || 1;
+        for (let i = 0; i < 5; i++) {
+          const s = strings[i];
+
+          if (handCount === 2) {
+            const bothOpen = alwaysFiveStrings || (handOpenStates[0][i] && handOpenStates[1][i]);
+            if (bothOpen) {
+              const pL = activePts[0][FINGER_TIPS[i]];
+              const pR = activePts[1][FINGER_TIPS[i]];
+              const lengthPx = dist(pL, pR);
+              const normDist = lengthPx / refSize;
+              const midi = getQuantizedMidi(normDist, i);
+              const freq = midiToFreq(midi);
+              const midY = (pL.y + pR.y) / 2;
+              const verticalVel = s.prevMidY !== null ? Math.abs(midY - s.prevMidY) / Math.max(0.016, dt) : 0;
+
+              const justActivated = !s.active;
+              const noteChanged = s.active && midi !== s.midi;
+              const strummed = s.active && verticalVel > 520;
+              const cooledDown = now - s.lastPluckMs > 110;
+
+              if ((justActivated) || ((noteChanged || strummed) && cooledDown)) {
+                const pan = ((pL.x + pR.x) / 2 / cw) * 2 - 1;
+                const vel = justActivated ? 0.85 : (strummed ? 0.92 : 0.65);
+                pluckNote(freq, vel, pan * 0.55);
+                s.amp = justActivated ? 14 : (strummed ? 16 : 9);
+                s.lastPluckMs = now;
+              }
+
+              s.active = true;
+              s.pL = pL;
+              s.pR = pR;
+              s.lengthPx = lengthPx;
+              s.midi = midi;
+              s.freq = freq;
+              s.noteLabel = midiToNoteLabel(midi);
+              s.prevMidY = midY;
+            } else {
+              s.active = false;
+              s.prevMidY = null;
+              s.amp *= 0.8;
+            }
+          } else {
+            s.active = false;
+            s.prevMidY = null;
+            s.amp *= 0.78;
+          }
+
+          // Animasi redaman getaran senar
+          if (s.active) {
+            s.amp *= Math.pow(0.06, dt);
+            s.phase += dt * (42 + (i * 5));
+            drawNeonString(s);
+          }
+        }
+
+        // Gambar kerangka tangan di atas senar agar tampak rapi di jari
+        for (let h = 0; h < handCount; h++) {
+          drawHandSkeleton(activePts[h], handOpenStates[h]);
+        }
+
+        drawDebugPanel(cw, ch, handCount);
+      }
+
+      // ==============================
+      // INISIALISASI KAMERA & MEDIAPIPE
+      // ==============================
+      async function startCamera() {
+        if (currentStream) {
+          currentStream.getTracks().forEach((t) => t.stop());
+          currentStream = null;
+        }
+        const constraints = {
+          audio: false,
+          video: {
+            facingMode,
+            width: { ideal: highQuality ? 1280 : 640 },
+            height: { ideal: highQuality ? 720 : 480 }
+          }
+        };
+        currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = currentStream;
+        await video.play();
+      }
+
+      function setupMediaPipe() {
+        if (typeof window.Hands !== 'function') {
+          throw new Error('Pustaka MediaPipe gagal dimuat. Periksa koneksi internet.');
+        }
+        handsDetector = new window.Hands({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+        handsDetector.setOptions({
+          maxNumHands: 2,
+          modelComplexity: highQuality ? 1 : 0,
+          minDetectionConfidence: 0.58,
+          minTrackingConfidence: 0.52
+        });
+        handsDetector.onResults((results) => {
+          rawHands = results.multiHandLandmarks || [];
+        });
+      }
+
+      startBtn.addEventListener('click', async () => {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          statusText.textContent = 'Kamera diblokir. Pastikan dibuka lewat URL https:// (bukan file://).';
+          return;
+        }
+
+        startBtn.disabled = true;
+        statusText.textContent = 'Mengaktifkan audio & kamera...';
+
+        try {
+          initAudio();
+          await startCamera();
+          statusText.textContent = 'Memuat pelacakan tangan MediaPipe...';
+          setupMediaPipe();
+          resizeCanvas();
+
+          isRunning = true;
+          startOverlay.style.display = 'none';
+          controls.classList.add('visible');
+          lastLoopTime = performance.now();
+          requestAnimationFrame(renderLoop);
+        } catch (err) {
+          console.error(err);
+          statusText.textContent = `Gagal memulai: ${err.message || 'Izin kamera ditolak.'}`;
+          startBtn.disabled = false;
+        }
+      });
+
+      // ==============================
+      // KONTROL INTERAKTIF
+      // ==============================
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 200));
+
+      scaleSelect.addEventListener('change', (e) => {
+        currentScaleKey = e.target.value;
+      });
+
+      modeBtn.addEventListener('click', () => {
+        alwaysFiveStrings = !alwaysFiveStrings;
+        modeBtn.textContent = alwaysFiveStrings ? 'Senar: Selalu 5' : 'Senar: Otomatis';
+        modeBtn.classList.toggle('active', !alwaysFiveStrings);
+      });
+
+      qualityBtn.addEventListener('click', async () => {
+        highQuality = !highQuality;
+        qualityBtn.textContent = highQuality ? 'Kualitas: Tinggi' : 'Kualitas: Ringan';
+        qualityBtn.classList.toggle('active', highQuality);
+        if (handsDetector) {
+          handsDetector.setOptions({ modelComplexity: highQuality ? 1 : 0 });
+        }
+        try {
+          await startCamera();
+        } catch (_) {}
+      });
+
+      audioBtn.addEventListener('click', () => {
+        audioEnabled = !audioEnabled;
+        audioBtn.textContent = audioEnabled ? 'Audio: ON' : 'Audio: OFF';
+        audioBtn.classList.toggle('active', audioEnabled);
+        if (audioEnabled && audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      });
+
+      debugBtn.addEventListener('click', () => {
+        showDebug = !showDebug;
+        debugBtn.textContent = showDebug ? 'Debug: ON' : 'Debug: OFF';
+        debugBtn.classList.toggle('active', showDebug);
+      });
+
+      camBtn.addEventListener('click', async () => {
+        facingMode = facingMode === 'user' ? 'environment' : 'user';
+        camBtn.textContent = facingMode === 'user' ? 'Kamera: Depan' : 'Kamera: Belakang';
+        try {
+          await startCamera();
+        } catch (_) {}
+      });
+
+      hideUiBtn.addEventListener('click', () => {
+        uiHidden = true;
+        controls.classList.remove('visible');
+        hintBadge.style.display = 'none';
+        showUiBtn.style.display = 'block';
+      });
+
+      showUiBtn.addEventListener('click', () => {
+        uiHidden = false;
+        controls.classList.add('visible');
+        showUiBtn.style.display = 'none';
+      });
+    })();
+  </script>
+</body>
+</html>
